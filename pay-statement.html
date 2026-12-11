@@ -197,12 +197,21 @@
           <input type="date" id="repTo">
         </div>
       </div>
-      <div class="form-group">
-        <label>Tienda</label>
-        <select id="repStore">
-          <option value="1">Tienda</option>
-          <option value="2">Tienda Cocina</option>
-        </select>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Tienda</label>
+          <select id="repStore">
+            <option value="1">Tienda</option>
+            <option value="2">Tienda Cocina</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Idioma del reporte</label>
+          <select id="repLang">
+            <option value="es">Español</option>
+            <option value="en">English</option>
+          </select>
+        </div>
       </div>
       <div class="quick-ranges">
         <button type="button" class="btn btn-sm btn-outline" onclick="quickRange('mes')">Este mes</button>
@@ -419,6 +428,8 @@ function openReportModal() {
   document.getElementById('repFrom').value = toDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
   document.getElementById('repTo').value   = toDateStr(new Date(now.getFullYear(), now.getMonth()+1, 0));
   document.getElementById('repStore').value = getSelectedStore();
+  // Se recuerda el último idioma usado en esta computadora
+  try { document.getElementById('repLang').value = localStorage.getItem('aguila_rep_idioma') || 'es'; } catch (e) {}
   openModal('reportModal');
 }
 
@@ -439,12 +450,99 @@ function quickRange(kind) {
   document.getElementById('repTo').value   = toDateStr(to);
 }
 
+// Todo lo que se imprime, en español y en inglés. El reporte nunca lleva el
+// nombre de quien lo prepara: sólo "Administración".
+const REP_TXT = {
+  es: {
+    marcaSub: 'Tienda · Cocina', titulo: 'Reporte de Nómina', sub: 'Documento para contabilidad',
+    periodo: 'Período', al: 'al', dias: 'días', folio: 'Folio', alcance: 'Alcance', ambas: 'Ambas tiendas',
+    emitido: 'Emitido', preparado: 'Preparado por', admin: 'Administración',
+    colaboradores: 'Colaboradores', turnos: 'Turnos', diasTrab: 'Días trabajados',
+    horasTot: 'Horas totales', totalPagar: 'Total a pagar', detalle: 'Detalle por colaborador',
+    colaborador: 'Colaborador', puesto: 'Puesto', diasCol: 'Días', horas: 'Horas',
+    tarifa: 'Tarifa/h', total: 'Total', subtotal: 'Subtotal', totalGeneral: 'TOTAL GENERAL',
+    nota: `<strong>Nota.</strong> Las horas provienen de los registros de entrada y salida
+        del sistema dentro del período indicado. Un mismo día con varios turnos suma
+        horas pero cuenta como un solo día trabajado. El total mostrado es el
+        <strong>bruto</strong> (horas × tarifa) y no incluye deducciones, impuestos,
+        retenciones, horas extra ni bonificaciones. Algunos colaboradores pueden
+        trabajar 15 días.`,
+    revisado: 'Revisado por', contabilidad: 'Contabilidad',
+    autorizado: 'Autorizado por', gerencia: 'Gerencia',
+    pie: 'Reporte generado automáticamente', folioPie: 'Folio'
+  },
+  en: {
+    marcaSub: 'Store · Kitchen', titulo: 'Payroll Report', sub: 'Document for accounting',
+    periodo: 'Period', al: 'to', dias: 'days', folio: 'Reference', alcance: 'Scope', ambas: 'Both stores',
+    emitido: 'Issued', preparado: 'Prepared by', admin: 'Administration',
+    colaboradores: 'Associates', turnos: 'Shifts', diasTrab: 'Days worked',
+    horasTot: 'Total hours', totalPagar: 'Total to pay', detalle: 'Detail by associate',
+    colaborador: 'Associate', puesto: 'Position', diasCol: 'Days', horas: 'Hours',
+    tarifa: 'Rate/h', total: 'Total', subtotal: 'Subtotal', totalGeneral: 'GRAND TOTAL',
+    nota: `<strong>Note.</strong> Hours come from the system's clock-in and clock-out
+        records within the period shown. A day with several shifts adds up its hours
+        but counts as a single day worked. The total shown is the
+        <strong>gross</strong> amount (hours × rate) and does not include deductions,
+        taxes, withholdings, overtime or bonuses. Some associates may work 15 days.`,
+    revisado: 'Reviewed by', contabilidad: 'Accounting',
+    autorizado: 'Authorized by', gerencia: 'Management',
+    pie: 'Automatically generated report', folioPie: 'Reference'
+  }
+};
+const REP_TIENDAS_EN = { '1': { name: 'Store', short: 'Store' }, '2': { name: 'Kitchen Store', short: 'Kitchen' } };
+const REP_MESES_EN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+// Los puestos los escribe la gerencia en español. Para el reporte en inglés
+// se traducen los más comunes; uno que no se reconozca sale como está escrito.
+const REP_PUESTO_ROL = { asociado: 'Associate', asociada: 'Associate', auxiliar: 'Assistant',
+  asistente: 'Assistant', ayudante: 'Helper', encargado: 'Lead', encargada: 'Lead',
+  supervisor: 'Supervisor', supervisora: 'Supervisor', gerente: 'Manager', jefe: 'Head', jefa: 'Head' };
+const REP_PUESTO_AREA = { empaque: 'Packing', comida: 'Food', limpieza: 'Cleaning', calidad: 'Quality',
+  cocina: 'Kitchen', envios: 'Delivery', entregas: 'Delivery', tienda: 'Store', caja: 'Cashier',
+  ventas: 'Sales', inventario: 'Inventory', produccion: 'Production', despacho: 'Dispatch',
+  almacen: 'Warehouse', bodega: 'Warehouse', panaderia: 'Bakery', reposteria: 'Pastry',
+  carnes: 'Meat', carniceria: 'Meat', frutas: 'Produce', verduras: 'Produce',
+  mantenimiento: 'Maintenance', preparacion: 'Prep', 'servicio al cliente': 'Customer Service',
+  'atencion al cliente': 'Customer Service' };
+const REP_PUESTO_SOLO = { cajero: 'Cashier', cajera: 'Cashier', repartidor: 'Delivery Driver',
+  repartidora: 'Delivery Driver', chofer: 'Driver', conductor: 'Driver', conductora: 'Driver',
+  cocinero: 'Cook', cocinera: 'Cook', vendedor: 'Salesperson', vendedora: 'Salesperson',
+  empacador: 'Packer', empacadora: 'Packer', limpieza: 'Cleaning', ...REP_PUESTO_ROL };
+function puestoEnIngles(titulo) {
+  const llano = String(titulo || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (REP_PUESTO_SOLO[llano]) return REP_PUESTO_SOLO[llano];
+  const m = /^(\S+) (?:de la|de los|de las|del|de|en) (.+)$/.exec(llano);
+  if (m && REP_PUESTO_ROL[m[1]] && REP_PUESTO_AREA[m[2]]) return REP_PUESTO_AREA[m[2]] + ' ' + REP_PUESTO_ROL[m[1]];
+  return titulo;
+}
+
 async function buildReport() {
   const from  = document.getElementById('repFrom').value;
   const to    = document.getElementById('repTo').value;
   const scope = document.getElementById('repStore').value;
+  const lang  = document.getElementById('repLang').value === 'en' ? 'en' : 'es';
   if (!from || !to) { toast('Selecciona ambas fechas.', 'error'); return; }
   if (to < from)    { toast('La fecha final no puede ser anterior a la inicial.', 'error'); return; }
+  try { localStorage.setItem('aguila_rep_idioma', lang); } catch (e) {}
+
+  // Textos, fechas, cifras y nombres de tienda según el idioma elegido
+  const L  = REP_TXT[lang];
+  const en = lang === 'en';
+  const fecha = v => {
+    if (!en) return formatDate(v);
+    const d = parseLocalDate(v);
+    return `${REP_MESES_EN[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  };
+  const hora = d => {
+    if (!en) return formatTime(d);
+    return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+  };
+  const num = (n, dec) => en
+    ? Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+    : numES(n, dec);
+  const dinero = n => en ? '$' + num(n, 2) : money(n);
+  const tienda      = id => en ? (REP_TIENDAS_EN[id] || {}).name  || '—' : storeName(id);
+  const tiendaCorta = id => en ? (REP_TIENDAS_EN[id] || {}).short || '—' : storeShort(id);
 
   const btn = document.getElementById('repBtn');
   btn.disabled = true;
@@ -460,9 +558,10 @@ async function buildReport() {
         const horas = mine.reduce((s,c) => s + (c.hours || 0), 0);
         const dias  = new Set(mine.map(c => c.date)).size;   // días únicos, no turnos
         const rate  = Number(e.hourlyRate || 0);
+        const puesto = (jobs.find(j => j.id === e.jobId) || {}).title || '—';
         return {
           nombre: e.name,
-          puesto: (jobs.find(j => j.id === e.jobId) || {}).title || '—',
+          puesto: en ? puestoEnIngles(puesto) : puesto,
           tienda: e.store,
           turnos: mine.length,
           dias, horas, rate,
@@ -490,7 +589,7 @@ async function buildReport() {
     // Bloque de una tienda: encabezado, filas y subtotal
     const bloque = t => `
       <tr class="rep-group">
-        <td colspan="8">${storeName(t.id).toUpperCase()}</td>
+        <td colspan="8">${tienda(t.id).toUpperCase()}</td>
       </tr>
       ${t.rows.map((r,i) => `<tr>
         <td class="c">${i+1}</td>
@@ -498,17 +597,17 @@ async function buildReport() {
         <td>${escapeHtml(r.puesto)}</td>
         <td class="c">${r.turnos}</td>
         <td class="c">${r.dias}</td>
-        <td class="num">${numES(r.horas, 2)}</td>
-        <td class="num">${money(r.rate)}</td>
-        <td class="num b">${money(r.bruto)}</td>
+        <td class="num">${num(r.horas, 2)}</td>
+        <td class="num">${dinero(r.rate)}</td>
+        <td class="num b">${dinero(r.bruto)}</td>
       </tr>`).join('')}
       <tr class="rep-sub">
-        <td colspan="3">Subtotal · ${storeShort(t.id)}</td>
+        <td colspan="3">${L.subtotal} · ${tiendaCorta(t.id)}</td>
         <td class="c">${sum(t.rows,'turnos')}</td>
         <td class="c">${sum(t.rows,'dias')}</td>
-        <td class="num">${numES(sum(t.rows,'horas'), 2)}</td>
+        <td class="num">${num(sum(t.rows,'horas'), 2)}</td>
         <td></td>
-        <td class="num b">${money(sum(t.rows,'bruto'))}</td>
+        <td class="num b">${dinero(sum(t.rows,'bruto'))}</td>
       </tr>`;
 
     document.getElementById('printArea').innerHTML = `
@@ -519,82 +618,78 @@ async function buildReport() {
           </div>
           <div>
             <div class="rep-brand">Águila</div>
-            <div class="rep-brand-sub">Tienda · Cocina</div>
+            <div class="rep-brand-sub">${L.marcaSub}</div>
           </div>
           <div class="rep-doc">
-            <div class="rep-doc-title">Reporte de Nómina</div>
-            <div class="rep-doc-sub">Documento para contabilidad</div>
+            <div class="rep-doc-title">${L.titulo}</div>
+            <div class="rep-doc-sub">${L.sub}</div>
           </div>
         </div>
 
         <table class="rep-meta">
           <tr>
-            <th>Período</th>
-            <td>${formatDate(from)} al ${formatDate(to)} <span class="muted">(${dias} días)</span></td>
-            <th>Folio</th>
+            <th>${L.periodo}</th>
+            <td>${fecha(from)} ${L.al} ${fecha(to)} <span class="muted">(${dias} ${L.dias})</span></td>
+            <th>${L.folio}</th>
             <td class="mono">${folio}</td>
           </tr>
           <tr>
-            <th>Alcance</th>
-            <td>${scope === 'all' ? 'Ambas tiendas' : storeName(scope)}</td>
-            <th>Emitido</th>
-            <td>${formatDate(todayStr())} · ${formatTime(ahora)}</td>
+            <th>${L.alcance}</th>
+            <td>${scope === 'all' ? L.ambas : tienda(scope)}</td>
+            <th>${L.emitido}</th>
+            <td>${fecha(todayStr())} · ${hora(ahora)}</td>
           </tr>
           <tr>
-            <th>Preparado por</th>
-            <td>${escapeHtml(SESSION.name)}</td>
-            <th>Colaboradores</th>
+            <th>${L.preparado}</th>
+            <td>${L.admin}</td>
+            <th>${L.colaboradores}</th>
             <td>${rows.length}</td>
           </tr>
         </table>
       </header>
 
       <section class="rep-kpis">
-        <div><span>Colaboradores</span><strong>${rows.length}</strong></div>
-        <div><span>Turnos</span><strong>${sum(rows,'turnos')}</strong></div>
-        <div><span>Días trabajados</span><strong>${sum(rows,'dias')}</strong></div>
-        <div><span>Horas totales</span><strong>${numES(sum(rows,'horas'), 2)}</strong></div>
-        <div class="hl"><span>Total a pagar</span><strong>${money(sum(rows,'bruto'))}</strong></div>
+        <div><span>${L.colaboradores}</span><strong>${rows.length}</strong></div>
+        <div><span>${L.turnos}</span><strong>${sum(rows,'turnos')}</strong></div>
+        <div><span>${L.diasTrab}</span><strong>${sum(rows,'dias')}</strong></div>
+        <div><span>${L.horasTot}</span><strong>${num(sum(rows,'horas'), 2)}</strong></div>
+        <div class="hl"><span>${L.totalPagar}</span><strong>${dinero(sum(rows,'bruto'))}</strong></div>
       </section>
 
-      <h2 class="rep-h2">Detalle por colaborador</h2>
+      <h2 class="rep-h2">${L.detalle}</h2>
       <table class="rep-table">
         <thead>
           <tr>
-            <th class="c">#</th><th>Colaborador</th><th>Puesto</th>
-            <th class="c">Turnos</th><th class="c">Días</th>
-            <th class="num">Horas</th><th class="num">Tarifa/h</th><th class="num">Total</th>
+            <th class="c">#</th><th>${L.colaborador}</th><th>${L.puesto}</th>
+            <th class="c">${L.turnos}</th><th class="c">${L.diasCol}</th>
+            <th class="num">${L.horas}</th><th class="num">${L.tarifa}</th><th class="num">${L.total}</th>
           </tr>
         </thead>
         <tbody>${tiendas.map(bloque).join('')}</tbody>
         <tfoot>
           <tr>
-            <td colspan="3">TOTAL GENERAL</td>
+            <td colspan="3">${L.totalGeneral}</td>
             <td class="c">${sum(rows,'turnos')}</td>
             <td class="c">${sum(rows,'dias')}</td>
-            <td class="num">${numES(sum(rows,'horas'), 2)}</td>
+            <td class="num">${num(sum(rows,'horas'), 2)}</td>
             <td></td>
-            <td class="num">${money(sum(rows,'bruto'))}</td>
+            <td class="num">${dinero(sum(rows,'bruto'))}</td>
           </tr>
         </tfoot>
       </table>
 
       <p class="rep-note">
-        <strong>Nota.</strong> Las horas provienen de los registros de entrada y salida
-        del sistema dentro del período indicado. Un mismo día con varios turnos suma
-        horas pero cuenta como un solo día trabajado. El total mostrado es el
-        <strong>bruto</strong> (horas × tarifa) y no incluye deducciones, impuestos,
-        retenciones, horas extra ni bonificaciones.
+        ${L.nota}
       </p>
 
       <footer class="rep-foot">
         <div class="rep-sign">
-          <div><span>Preparado por</span><em>${escapeHtml(SESSION.name)}</em></div>
-          <div><span>Revisado por</span><em>Contabilidad</em></div>
-          <div><span>Autorizado por</span><em>Gerencia</em></div>
+          <div><span>${L.preparado}</span><em>${L.admin}</em></div>
+          <div><span>${L.revisado}</span><em>${L.contabilidad}</em></div>
+          <div><span>${L.autorizado}</span><em>${L.gerencia}</em></div>
         </div>
         <div class="rep-foot-line">
-          Águila · Reporte generado automáticamente · Folio ${folio}
+          Águila · ${L.pie} · ${L.folioPie} ${folio}
         </div>
       </footer>`;
 
