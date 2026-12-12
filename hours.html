@@ -126,7 +126,7 @@
     <div class="modal-body">
       <div class="form-group">
         <label>Colaborador</label>
-        <select id="entryEmp"></select>
+        <select id="entryEmp" onchange="ajustarEntryStore()"></select>
       </div>
       <div class="form-row">
         <div class="form-group">
@@ -142,6 +142,13 @@
         <div class="form-group">
           <label>Salida</label>
           <input type="time" id="entryOut" value="16:00">
+        </div>
+        <div class="form-group" id="entryStoreRow" style="display:none">
+          <label>Tienda donde trabajó</label>
+          <select id="entryStore">
+            <option value="1">Tienda</option>
+            <option value="2">Cocina</option>
+          </select>
         </div>
       </div>
     </div>
@@ -171,6 +178,13 @@
           <label>Salida</label>
           <input type="time" id="editarOut">
         </div>
+      </div>
+      <div class="form-group" id="editarTiendaRow" style="display:none;margin-top:12px">
+        <label>Tienda donde trabajó este turno</label>
+        <select id="editarTienda">
+          <option value="1">Tienda</option>
+          <option value="2">Cocina</option>
+        </select>
       </div>
       <p id="editarOriginal" style="font-size:12.5px;color:var(--text-muted);margin-top:10px"></p>
       <p style="font-size:12.5px;color:var(--text-muted);margin-top:6px">
@@ -261,11 +275,16 @@ async function render() {
   if (mio !== renderSeq) return;
 
   let emps = allEmps.filter(e => e.status === 'active');
-  if (store !== 'all') emps = emps.filter(e => e.store === store);
+  // Quien trabaja en las dos tiendas sale en las dos, para poder corregirle
+  // las horas de ambas desde cualquiera.
+  if (store !== 'all') emps = emps.filter(e => trabajaEn(e, store));
+  empsVista = {};
+  allEmps.forEach(e => { empsVista[e.id] = e; });
 
-  // Summary
+  // Summary: de quien trabaja en las dos, aquí sólo suman las horas de esta tienda
+  const cuentaAqui = (c, e) => store === 'all' || tiendaDeMarca(c, e) === store;
   const totalHrs = emps.reduce((s, e) => {
-    return s + cis.filter(c => c.employeeId === e.id && c.clockOut).reduce((h, c) => h + (c.hours||0), 0);
+    return s + cis.filter(c => c.employeeId === e.id && c.clockOut && cuentaAqui(c, e)).reduce((h, c) => h + (c.hours||0), 0);
   }, 0);
 
   document.getElementById('periodSummary').innerHTML = `
@@ -300,7 +319,14 @@ async function render() {
     const job     = jobs.find(j => j.id === emp.jobId);
     const empCIs  = cis.filter(c => c.employeeId === emp.id);
     const totalH  = empCIs.filter(c => c.clockOut).reduce((s,c) => s+(c.hours||0), 0);
-    const estPay  = money(totalH * (emp.hourlyRate || 0));
+    // Dos tiendas: las horas se separan por tienda y cada una va con su tarifa
+    const dos = !!emp.dosTiendas;
+    const horasEn = st => empCIs.filter(c => c.clockOut && tiendaDeMarca(c, emp) === st)
+                                .reduce((s,c) => s+(c.hours||0), 0);
+    const estPay  = money(dos
+      ? tiendasDe(emp).reduce((s, st) => s + horasEn(st) * tarifaEn(emp, st), 0)
+      : totalH * (emp.hourlyRate || 0));
+    const tag = ci => dos ? ' ' + tagTienda(tiendaDeMarca(ci, emp)) : '';
 
     const rows = days.map(dateStr => {
       const d2       = new Date(dateStr + 'T00:00:00');
@@ -320,7 +346,7 @@ async function render() {
       }
 
       return dayCIs.map(ci => `<tr>
-        <td>${formatDateShort(ci.date)}</td>
+        <td>${formatDateShort(ci.date)}${tag(ci)}</td>
         <td>${DAY_NAMES[d2.getDay()]}</td>
         <td>${formatTime(ci.clockIn)}</td>
         <td>${ci.clockOut ? formatTime(ci.clockOut)
@@ -345,11 +371,13 @@ async function render() {
           ${avatarHtml(emp.name)}
           <div>
             <div class="employee-name">${escapeHtml(emp.name)}</div>
-            <div class="employee-sub">${job ? escapeHtml(job.title) : '—'} · ${storeShort(emp.store)}</div>
+            <div class="employee-sub">${job ? escapeHtml(job.title) : '—'} · ${dos
+              ? `${storeShort(emp.store)} y ${storeShort(otraTienda(emp.store))}` : storeShort(emp.store)}</div>
           </div>
         </div>
         <div class="hours-emp-right">
-          <div class="hours-total">${numES(totalH, 2)} h en total</div>
+          <div class="hours-total">${numES(totalH, 2)} h en total${dos
+            ? `<div class="hours-split">${tiendasDe(emp).map(st => `${tagTienda(st)} ${numES(horasEn(st), 2)} h`).join(' ')}</div>` : ''}</div>
           <span class="badge badge-gray">${estPay} aprox.</span>
           <ion-icon name="chevron-down-outline" style="color:var(--text-muted);font-size:12px;transition:transform 0.2s"></ion-icon>
         </div>
@@ -374,15 +402,36 @@ function toggleEmp(header) {
 }
 
 let empsCache = [];
+let empsVista = {};   // id -> ficha, de la última carga de la página
+
+// Etiqueta pequeña con la tienda de un turno
+function tagTienda(st) {
+  const t = STORES[st];
+  return t ? `<span class="tag-tienda" style="background:${t.soft};color:${t.color}">${t.short}</span>` : '';
+}
 
 async function openAddEntry() {
   empsCache = await getEmployees();
   const active = empsCache.filter(e => e.status === 'active');
   document.getElementById('entryEmp').innerHTML = active.map(e =>
-    `<option value="${e.id}">${e.name} — ${storeShort(e.store)}</option>`
+    `<option value="${e.id}">${escapeHtml(e.name)} — ${e.dosTiendas
+      ? `${storeShort(e.store)} y ${storeShort(otraTienda(e.store))}` : storeShort(e.store)}</option>`
   ).join('');
   document.getElementById('entryDate').value = todayStr();
+  ajustarEntryStore();
   openModal('addEntryModal');
+}
+
+// A quien trabaja en las dos tiendas hay que decirle en cuál fue el turno;
+// a los demás no se les pregunta nada.
+function ajustarEntryStore() {
+  const emp = empsCache.find(e => e.id === document.getElementById('entryEmp').value);
+  const dos = !!(emp && emp.dosTiendas);
+  document.getElementById('entryStoreRow').style.display = dos ? '' : 'none';
+  if (dos) {
+    const vista = getSelectedStore();
+    document.getElementById('entryStore').value = (vista === '1' || vista === '2') ? vista : emp.store;
+  }
 }
 
 async function doSaveEntry() {
@@ -403,7 +452,7 @@ async function doSaveEntry() {
   try {
     await db.collection('ClockIns').add({
       employeeId: empId,
-      store: emp ? emp.store : '',
+      store: emp ? (emp.dosTiendas ? document.getElementById('entryStore').value : emp.store) : '',
       clockIn:  firebase.firestore.Timestamp.fromDate(ciTime),
       clockOut: firebase.firestore.Timestamp.fromDate(coTime),
       date: dateStr,
@@ -487,8 +536,12 @@ async function openEditarRegistro(id) {
     if (!doc.exists) { toast('Ese registro ya no existe.', 'error'); render(); return; }
     const ci = doc.data();
     document.getElementById('editarId').value = id;
+    const emp = empsVista[ci.employeeId];
+    const dos = !!(emp && emp.dosTiendas);
+    document.getElementById('editarTiendaRow').style.display = dos ? '' : 'none';
+    if (dos) document.getElementById('editarTienda').value = tiendaDeMarca(ci, emp);
     document.getElementById('editarTexto').textContent =
-      `Turno del ${formatDate(ci.date)}. Corrige las horas de entrada y salida.`;
+      `Turno del ${formatDate(ci.date)}. Corrige las horas de entrada y salida${dos ? ' y, si hace falta, la tienda' : ''}.`;
     document.getElementById('editarIn').value  = horaDe(ci.clockIn);
     document.getElementById('editarOut').value = ci.clockOut ? horaDe(ci.clockOut) : '';
     document.getElementById('editarOriginal').textContent = ci.original
@@ -531,6 +584,16 @@ async function doEditarRegistro() {
     };
     if (!ci.original) {
       cambios.original = { clockIn: ci.clockIn, clockOut: ci.clockOut || null, hours: ci.hours == null ? null : ci.hours };
+    }
+    // Sólo quien trabaja en las dos tiendas puede tener un turno en la tienda
+    // equivocada. Se guarda cuál decía el reloj la primera vez que se cambia.
+    const emp = empsVista[ci.employeeId];
+    if (emp && emp.dosTiendas) {
+      const st = document.getElementById('editarTienda').value;
+      if (st !== tiendaDeMarca(ci, emp)) {
+        cambios.store = st;
+        if (ci.storeOriginal === undefined) cambios.storeOriginal = ci.store || null;
+      }
     }
     await ref.update(cambios);
     closeModal('editarModal');

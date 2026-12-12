@@ -114,6 +114,44 @@ const comprobar = (cond, que) => {
   comprobar(de('a').store === '1' && de('a').employeeName === 'Ana', 'guarda tienda y nombre');
   comprobar(de('a').periodStart === P.start && de('a').periodEnd === P.end, 'guarda el período completo');
 
+  console.log('\n6. Quien trabaja en las dos tiendas tiene un recibo por tienda, cada uno con su tarifa');
+  reset();
+  EMPS.push({ id:'e', name:'Eva', status:'active', store:'1', hourlyRate:15, dosTiendas:true, hourlyRate2:18 });
+  MARCAS.push({ employeeId:'e', store:'1', date:dia, clockOut:1, hours:4 });
+  MARCAS.push({ employeeId:'e', store:'2', date:dia, clockOut:1, hours:5 });
+  MARCAS.push({ employeeId:'e',            date:dia, clockOut:1, hours:1 });   // marca vieja sin tienda
+  r = await generarNomina(P.start);
+  const deEva = st => STMTS.filter(s => s.employeeId === 'e' && s.store === st);
+  comprobar(deEva('1').length === 1 && deEva('2').length === 1, 'un recibo por tienda');
+  comprobar(deEva('1')[0].hours === 5 && deEva('1')[0].rate === 15 && deEva('1')[0].gross === 75,
+            'Tienda: 4 + 1 (la marca sin tienda cuenta en la principal) x 15 = 75');
+  comprobar(deEva('2')[0].hours === 5 && deEva('2')[0].rate === 18 && deEva('2')[0].gross === 90,
+            'Cocina: 5 x 18 = 90, con la segunda tarifa');
+  comprobar(de('a').hours === 12.5 && de('b').gross === 185, 'los demás recibos no cambian');
+  comprobar(r.sinHoras === 1, 'sigue informando 1 colaborador sin horas');
+
+  await generarNomina(P.start);
+  comprobar(STMTS.filter(s => s.employeeId === 'e').length === 2, 'volver a generar no duplica sus recibos');
+
+  deEva('2')[0].status = 'paid';
+  MARCAS.push({ employeeId:'e', store:'2', date:dia, clockOut:1, hours:2 });
+  MARCAS.push({ employeeId:'e', store:'1', date:dia, clockOut:1, hours:2 });
+  r = await generarNomina(P.start);
+  comprobar(deEva('2')[0].gross === 90 && deEva('2')[0].status === 'paid', 'el recibo pagado de Cocina no se toca');
+  comprobar(deEva('1')[0].hours === 7 && deEva('1')[0].gross === 105, 'el pendiente de Tienda sí se actualiza: 7 x 15');
+
+  EMPS.find(e => e.id === 'e').hourlyRate2 = 0;
+  deEva('2')[0].status = 'pending';
+  await generarNomina(P.start);
+  comprobar(deEva('2')[0].rate === 15, 'sin segunda tarifa se usa la principal, nunca 0');
+
+  console.log('\n7. Si deja de trabajar en las dos, vuelve a un solo recibo');
+  EMPS.find(e => e.id === 'e').dosTiendas = false;
+  await generarNomina(P.start);
+  const evas = STMTS.filter(s => s.employeeId === 'e');
+  comprobar(evas.length === 1 && evas[0].store === '1', 'queda un recibo, en su tienda');
+  comprobar(evas[0].hours === 14 && evas[0].gross === 210, 'con todas sus horas: 14 x 15 = 210');
+
   console.log(fallos ? `\n${fallos} COMPROBACIONES FALLIDAS` : '\nTodo correcto');
   process.exit(fallos ? 1 : 0);
 })();
