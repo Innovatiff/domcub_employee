@@ -551,25 +551,29 @@ async function buildReport() {
       getEmployees(), getJobs(), getClockInsRange(from, to)
     ]);
 
-    const rows = emps
-      .filter(e => scope === 'all' || e.store === scope)
-      .map(e => {
-        const mine  = cis.filter(c => c.employeeId === e.id && c.clockOut);
+    // Una fila por persona y tienda. Quien trabaja en las dos sale en cada
+    // una con las horas que hizo ahí y la tarifa de esa tienda.
+    const rows = [];
+    emps.forEach(e => {
+      tiendasDe(e).forEach(st => {
+        if (scope !== 'all' && st !== scope) return;
+        const mine  = cis.filter(c => c.employeeId === e.id && c.clockOut && tiendaDeMarca(c, e) === st);
         const horas = mine.reduce((s,c) => s + (c.hours || 0), 0);
-        const dias  = new Set(mine.map(c => c.date)).size;   // días únicos, no turnos
-        const rate  = Number(e.hourlyRate || 0);
+        if (!(horas > 0)) return;
+        const rate   = tarifaEn(e, st);
         const puesto = (jobs.find(j => j.id === e.jobId) || {}).title || '—';
-        return {
+        rows.push({
           nombre: e.name,
           puesto: en ? puestoEnIngles(puesto) : puesto,
-          tienda: e.store,
+          tienda: st,
           turnos: mine.length,
-          dias, horas, rate,
+          dias: new Set(mine.map(c => c.date)).size,   // días únicos, no turnos
+          horas, rate,
           bruto: Math.round(horas * rate * 100) / 100
-        };
-      })
-      .filter(r => r.horas > 0)
-      .sort((a,b) => a.tienda.localeCompare(b.tienda) || a.nombre.localeCompare(b.nombre));
+        });
+      });
+    });
+    rows.sort((a,b) => String(a.tienda).localeCompare(String(b.tienda)) || a.nombre.localeCompare(b.nombre));
 
     if (!rows.length) {
       toast('No hay horas registradas en ese rango.', 'info');

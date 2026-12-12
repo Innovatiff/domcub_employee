@@ -358,8 +358,15 @@ exports.resumenSemanal = onSchedule(
       db.collection('Reportes').where('date', '>=', desde).where('date', '<=', hasta).get(),
     ]);
 
-    const tarifa = {};
-    emps.docs.forEach(d => tarifa[d.id] = Number(d.data().hourlyRate) || 0);
+    // Quien trabaja en las dos tiendas gana distinto en cada una
+    const ficha = {};
+    emps.docs.forEach(d => ficha[d.id] = d.data());
+    const tarifaDe = (id, store) => {
+      const e = ficha[id];
+      if (!e) return 0;
+      const base = Number(e.hourlyRate) || 0;
+      return e.dosTiendas && store !== e.store ? (Number(e.hourlyRate2) || base) : base;
+    };
 
     // Horas y costo por tienda, esta semana y la anterior
     const suma = { act: { '1':{h:0,c:0}, '2':{h:0,c:0} }, prev: { '1':{h:0,c:0}, '2':{h:0,c:0} } };
@@ -370,7 +377,7 @@ exports.resumenSemanal = onSchedule(
       const st = suma[grupo][c.store];
       if (!st) return;
       st.h += c.hours;
-      st.c += c.hours * (tarifa[c.employeeId] || 0);
+      st.c += c.hours * tarifaDe(c.employeeId, c.store);
     });
 
     const viajes = regs.docs.map(d => d.data()).filter(r => r.status === 'completado');

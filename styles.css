@@ -2483,3 +2483,7 @@ tbody td { font-variant-numeric: tabular-nums; }
 
 /* Colaboradores: restablecer el acceso al portal */
 .portal-reset { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 16px; padding: 13px 15px; border: 1px dashed var(--border-strong, #d5d9e6); border-radius: 12px; background: var(--surface-alt); }
+
+/* ══ Colaboradores que trabajan en las dos tiendas ══ */
+.tag-tienda { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; vertical-align: 1px; }
+.hours-split { font-size: 11.5px; font-weight: 600; color: var(--text-muted); margin-top: 3px; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }

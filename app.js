@@ -289,7 +289,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // La versión que se ve abajo a la izquierda. Sube el número con cada entrega:
 // así se sabe de un vistazo si el navegador ya cargó lo último.
-const APP_VERSION = '3.6';
+const APP_VERSION = '3.7';
 function pintarVersion() {
   const pie = document.querySelector('.sidebar-footer');
   if (!pie || document.getElementById('appVersion')) return;
@@ -896,44 +896,93 @@ async function generarNomina(periodStart) {
   ]);
 
   const activos = emps.filter(e => e.status === 'active');
+  const porId = {};
+  emps.forEach(e => { porId[e.id] = e; });
+
+  // Horas por persona y tienda. Quien trabaja en una sola tienda suma todo
+  // en la suya, como siempre; quien trabaja en las dos, cada marca cuenta
+  // para la tienda donde la hizo, porque cada una tiene su tarifa.
   const horasPor = {};
   marcas.filter(m => m.clockOut && m.hours).forEach(m => {
-    horasPor[m.employeeId] = (horasPor[m.employeeId] || 0) + Number(m.hours || 0);
+    const e = porId[m.employeeId];
+    const k = m.employeeId + '|' + (e ? tiendaDeMarca(m, e) : '');
+    horasPor[k] = (horasPor[k] || 0) + Number(m.hours || 0);
   });
 
-  const antes = {};
-  previos.forEach(s => { antes[s.employeeId] = s; });
+  // Recibos que ya existen, con la misma clave. De quien trabaja en una sola
+  // tienda vale el que tenga; si por un cambio en su ficha quedaron dos, manda
+  // el de su tienda y el otro sobra.
+  const antes = {}, sobran = [];
+  previos.forEach(s => {
+    const e = porId[s.employeeId];
+    const k = s.employeeId + '|' + (e ? (e.dosTiendas ? (s.store || e.store) : e.store) : '');
+    const ya = antes[k];
+    if (!ya) { antes[k] = s; return; }
+    if (e && s.store === e.store && ya.store !== e.store) { sobran.push(ya); antes[k] = s; }
+    else sobran.push(s);
+  });
 
   const res = { creados: 0, actualizados: 0, sinHoras: 0, conservados: 0 };
 
   for (const e of activos) {
-    const horas = Math.round((horasPor[e.id] || 0) * 100) / 100;
-    const viejo = antes[e.id];
-    delete antes[e.id];
+    let conHoras = false;
+    for (const st of tiendasDe(e)) {
+      const k = e.id + '|' + st;
+      const horas = Math.round((horasPor[k] || 0) * 100) / 100;
+      const viejo = antes[k];
+      delete antes[k];
 
-    if (!horas) { res.sinHoras++; if (!viejo) continue; }
+      if (horas) conHoras = true;
+      else if (!viejo) continue;
 
-    // Un recibo ya pagado no se toca: reescribirlo cambiaría el importe de
-    // algo que ya salió de la caja.
-    if (viejo && viejo.status === 'paid') { res.conservados++; continue; }
+      // Un recibo ya pagado no se toca: reescribirlo cambiaría el importe de
+      // algo que ya salió de la caja.
+      if (viejo && viejo.status === 'paid') { res.conservados++; continue; }
 
-    const rate = Number(e.hourlyRate || 0);
-    const datos = {
-      employeeId: e.id, employeeName: e.name, store: e.store,
-      periodStart: p.start, periodEnd: p.end,
-      hours: horas, rate, gross: Math.round(horas * rate * 100) / 100,
-      status: 'pending', paidDate: null
-    };
-    if (viejo) { await updatePayStatement(viejo.id, datos); res.actualizados++; }
-    else if (horas)  { await savePayStatement(datos); res.creados++; }
+      const rate = tarifaEn(e, st);
+      const datos = {
+        employeeId: e.id, employeeName: e.name, store: st,
+        periodStart: p.start, periodEnd: p.end,
+        hours: horas, rate, gross: Math.round(horas * rate * 100) / 100,
+        status: 'pending', paidDate: null
+      };
+      if (viejo) { await updatePayStatement(viejo.id, datos); res.actualizados++; }
+      else       { await savePayStatement(datos); res.creados++; }
+    }
+    if (!conHoras) res.sinHoras++;
   }
 
   // Recibos de gente que ya no está activa, y sin pagar: sobran
-  for (const id in antes) {
-    const s = antes[id];
+  for (const k in antes) sobran.push(antes[k]);
+  for (const s of sobran) {
     if (s.status !== 'paid') await deletePayStatement(s.id);
   }
   return res;
+}
+
+// ── Colaboradores que trabajan en las dos tiendas ──
+//
+// La ficha guarda la tienda principal (store) y su tarifa (hourlyRate). Si la
+// persona trabaja además en la otra, lleva dosTiendas:true y hourlyRate2, que
+// es lo que gana por hora en la otra tienda. Cada marca de entrada dice en
+// cuál trabajó ese turno (el reloj se lo pregunta al poner el PIN).
+function otraTienda(store) { return store === '1' ? '2' : '1'; }
+function tiendasDe(emp) { return emp && emp.dosTiendas ? [emp.store, otraTienda(emp.store)] : [emp && emp.store]; }
+function trabajaEn(emp, store) { return !!emp && (emp.store === store || !!emp.dosTiendas); }
+/** Lo que gana por hora en esa tienda. Sin segunda tarifa, vale la principal. */
+function tarifaEn(emp, store) {
+  if (!emp) return 0;
+  const base = Number(emp.hourlyRate || 0);
+  if (emp.dosTiendas && store && store !== emp.store) return Number(emp.hourlyRate2 || 0) || base;
+  return base;
+}
+/**
+ * La tienda a la que cuenta una marca: la que dice la marca si la persona
+ * trabaja en las dos; la de su ficha en cualquier otro caso, como siempre.
+ */
+function tiendaDeMarca(c, emp) {
+  if (emp && emp.dosTiendas && (c.store === '1' || c.store === '2')) return c.store;
+  return emp ? emp.store : c.store;
 }
 
 // ══ Horario semanal ══

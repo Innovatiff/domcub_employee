@@ -141,7 +141,7 @@
         </div>
         <div class="form-group">
           <label>Tienda *</label>
-          <select id="empStore" onchange="ajustarArea()">
+          <select id="empStore" onchange="ajustarArea();ajustarDos()">
             <option value="1">Tienda</option>
             <option value="2">Tienda Cocina</option>
           </select>
@@ -153,7 +153,7 @@
           <select id="empJob"><option value="">Cargando puestos...</option></select>
         </div>
         <div class="form-group">
-          <label>Tarifa por Hora ($)</label>
+          <label id="rate1Label">Tarifa por Hora ($)</label>
           <input type="number" id="empRate" placeholder="15.00" step="0.01" min="0">
         </div>
       </div>
@@ -174,6 +174,20 @@
             <option value="tienda">Tienda</option>
             <option value="envios">Envíos</option>
           </select>
+        </div>
+      </div>
+      <div class="assign-box" style="margin-bottom:12px">
+        <label class="switch-row">
+          <input type="checkbox" id="empDos" onchange="ajustarDos()">
+          <span class="switch"></span>
+          <span>
+            <strong>Trabaja en las dos tiendas</strong>
+            <em>El reloj le preguntará dónde trabaja cada vez que marque entrada, y cada tienda se le paga con su tarifa.</em>
+          </span>
+        </label>
+        <div class="form-group" id="rate2Row" style="display:none;margin:12px 0 0">
+          <label id="rate2Label">Tarifa por hora en la otra tienda ($)</label>
+          <input type="number" id="empRate2" placeholder="15.00" step="0.01" min="0">
         </div>
       </div>
       <div class="assign-box">
@@ -298,6 +312,18 @@ function ajustarArea() {
     document.getElementById('empStore').value === '1' ? '' : 'none';
 }
 
+// La segunda tarifa sólo se pide a quien trabaja en las dos tiendas, y las
+// etiquetas dicen a qué tienda corresponde cada una para que no se crucen.
+function ajustarDos() {
+  const dos = document.getElementById('empDos').checked;
+  const st  = document.getElementById('empStore').value;
+  document.getElementById('rate2Row').style.display = dos ? '' : 'none';
+  document.getElementById('rate1Label').textContent =
+    dos ? `Tarifa por hora en ${storeShort(st)} ($)` : 'Tarifa por Hora ($)';
+  document.getElementById('rate2Label').textContent =
+    `Tarifa por hora en ${storeShort(otraTienda(st))} ($)`;
+}
+
 // Aviso de lo que quedó a medias de los colaboradores anteriores.
 // Sin migrar el PIN no pueden marcar entrada, y sin cuenta no pueden
 // entrar al portal.
@@ -402,7 +428,7 @@ async function render() {
     const store = getSelectedStore();
     let emps = allEmps.filter(e =>
       currentFilter === 'inactive' ? e.status === 'inactive' : e.status === 'active');
-    if (store !== 'all') emps = emps.filter(e => e.store === store);
+    if (store !== 'all') emps = emps.filter(e => trabajaEn(e, store));
 
     const titles = { all:'Colaboradores Activos', inactive:'Colaboradores Inactivos' };
     document.getElementById('tableTitle').textContent =
@@ -429,9 +455,11 @@ async function render() {
         </td>
         <td>${job ? `<span class="badge" style="background:${job.color}22;color:${job.color}">${job.title}</span>` : '—'}</td>
         <td>${storeBadge(e.store)}${e.store==='1'
-          ? `<div style="font-size:11px;color:var(--text-muted);margin-top:3px">${e.area==='envios'?'Envíos':'Tienda'}</div>` : ''}</td>
+          ? `<div style="font-size:11px;color:var(--text-muted);margin-top:3px">${e.area==='envios'?'Envíos':'Tienda'}</div>` : ''}${e.dosTiendas
+          ? `<div style="font-size:11px;font-weight:650;color:var(--primary);margin-top:3px">+ ${storeShort(otraTienda(e.store))}</div>` : ''}</td>
         <td>${formatDate(e.hireDate)}</td>
-        <td>$${Number(e.hourlyRate || 0).toFixed(2)}</td>
+        <td>$${Number(e.hourlyRate || 0).toFixed(2)}${e.dosTiendas
+          ? `<div style="font-size:11px;color:var(--text-muted);margin-top:3px">${storeShort(otraTienda(e.store))}: $${tarifaEn(e, otraTienda(e.store)).toFixed(2)}</div>` : ''}</td>
         <td><span class="pin-cell" id="pin-${e.id}">···</span></td>
         <td>${e.canPedidos
           ? '<span class="badge badge-purple"><ion-icon name="clipboard-outline" style="font-size:9px"></ion-icon>Encargado</span>'
@@ -495,6 +523,9 @@ function openHireModal() {
   document.getElementById('empBirth').value = '';
   document.getElementById('empArea').value = 'tienda';
   ajustarArea();
+  document.getElementById('empDos').checked = false;
+  document.getElementById('empRate2').value = '';
+  ajustarDos();
   document.getElementById('empPedidos').checked = false;
   document.getElementById('empRegistros').checked = false;
 
@@ -528,6 +559,9 @@ async function openEditModal(id) {
   document.getElementById('empBirth').value  = emp.birthday || '';
   document.getElementById('empArea').value   = emp.area || 'tienda';
   ajustarArea();
+  document.getElementById('empDos').checked = !!emp.dosTiendas;
+  document.getElementById('empRate2').value = emp.hourlyRate2 || '';
+  ajustarDos();
   document.getElementById('empPedidos').checked = !!emp.canPedidos;
   document.getElementById('empRegistros').checked = !!emp.canRegistros;
   const box = document.getElementById('pinPreview');
@@ -558,6 +592,8 @@ async function doSaveEmployee() {
     hireDate:   document.getElementById('empHire').value,
     birthday:   document.getElementById('empBirth').value,
     area:       document.getElementById('empArea').value,
+    dosTiendas:  document.getElementById('empDos').checked,
+    hourlyRate2: parseFloat(document.getElementById('empRate2').value) || 0,
     canPedidos:   document.getElementById('empPedidos').checked,
     canRegistros: document.getElementById('empRegistros').checked,
   };
@@ -619,8 +655,10 @@ async function openView(id) {
       <span class="badge ${emp.status==='active'?'badge-green':'badge-red'}" style="margin-left:auto">${emp.status==='active'?'Activo':'Inactivo'}</span>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-      ${infoBlock('Tienda', storeName(emp.store))}
-      ${infoBlock('Tarifa por Hora', '$' + Number(emp.hourlyRate||0).toFixed(2))}
+      ${infoBlock('Tienda', emp.dosTiendas ? `${storeShort(emp.store)} y ${storeShort(otraTienda(emp.store))}` : storeName(emp.store))}
+      ${infoBlock('Tarifa por Hora', emp.dosTiendas
+        ? `${storeShort(emp.store)}: $${Number(emp.hourlyRate||0).toFixed(2)} · ${storeShort(otraTienda(emp.store))}: $${tarifaEn(emp, otraTienda(emp.store)).toFixed(2)}`
+        : '$' + Number(emp.hourlyRate||0).toFixed(2))}
       ${infoBlock('Fecha de Ingreso', formatDate(emp.hireDate))}
       ${infoBlock('Correo', emp.email || '—')}
       ${infoBlock('Fecha de Nacimiento', emp.birthday ? formatDate(emp.birthday) : '—')}
