@@ -164,6 +164,14 @@
         <select id="clockEmpSelect" onchange="updateClockStatus()"></select>
       </div>
       <div id="clockStatus" style="margin-top:10px"></div>
+      <div class="form-group" id="clockHoraRow" style="display:none;margin-top:14px">
+        <label>Hora de entrada</label>
+        <input type="time" id="clockHora">
+        <p style="font-size:12.5px;color:var(--text-muted);margin-top:7px">
+          Si llegó antes y olvidó marcar, pon aquí la hora a la que entró.
+          El turno queda abierto y ella misma marca su salida en el reloj.
+        </p>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('clockModal')">Cancelar</button>
@@ -316,6 +324,10 @@ async function openClockModal() {
     `<option value="${e.id}">${escapeHtml(e.name)} — ${e.dosTiendas
       ? `${storeShort(e.store)} y ${storeShort(otraTienda(e.store))}` : storeShort(e.store)}</option>`
   ).join('');
+  // La hora de entrada arranca en "ahora"; se cambia sólo si llegó antes
+  const n = new Date();
+  document.getElementById('clockHora').value =
+    String(n.getHours()).padStart(2, '0') + ':' + String(n.getMinutes()).padStart(2, '0');
   await updateClockStatus();
   openModal('clockModal');
 }
@@ -328,6 +340,7 @@ async function updateClockStatus() {
   activeCI = await getActiveClockIn(empId);
   const btn = document.getElementById('clockActionBtn');
   const st  = document.getElementById('clockStatus');
+  document.getElementById('clockHoraRow').style.display = activeCI ? 'none' : '';
   if (activeCI) {
     st.innerHTML = `<span class="badge badge-green"><ion-icon name="ellipse" style="font-size:8px"></ion-icon> Entrada marcada desde las ${formatTime(activeCI.clockIn)}</span>`;
     btn.textContent = 'Marcar Salida';
@@ -353,15 +366,40 @@ async function doClockAction() {
   const empId = document.getElementById('clockEmpSelect').value;
   const emp   = allEmpsCache.find(e => e.id === empId);
   if (!emp) return;
+
+  // Entrada a otra hora: tiene que ser de hoy y ya haber pasado. Si la hora
+  // es la de ahora (como viene puesta) se marca normal, con el reloj.
+  let cuando = null;
+  if (!activeCI) {
+    const v = document.getElementById('clockHora').value;
+    if (v) {
+      const [h, m] = v.split(':').map(Number);
+      const d = new Date(); d.setHours(h, m, 0, 0);
+      if (d.getTime() > Date.now() + 60000) {
+        toast('La hora de entrada no puede ser más tarde que ahora.', 'error');
+        return;
+      }
+      if (Date.now() - d.getTime() > 60000) cuando = d;
+    }
+  }
+
   btn.disabled = true;
   try {
     if (activeCI) {
       const hrs = await clockOut(activeCI.id);
       toast(`${emp.name} marcó salida · ${(hrs || 0).toFixed(2)} h`, 'success');
     } else {
+      if (cuando) {
+        // Que no se monte encima de un turno que ya cerró hoy: esas horas
+        // se pagarían dos veces.
+        const deHoy = await getClockIns({ date: todayStr(), employeeId: empId });
+        const cruza = deHoy.find(c => c.clockOut && c.clockOut.toDate && c.clockOut.toDate() > cuando);
+        if (cruza && !confirm(`${emp.name} ya tiene hoy un turno de ${formatTime(cruza.clockIn)} a ${formatTime(cruza.clockOut)}, ` +
+            `y una entrada a las ${formatTime(cuando)} se cruza con él. ¿Marcarla de todos modos?`)) return;
+      }
       const sel = document.getElementById('clockStore');
-      await clockIn(empId, emp.dosTiendas && sel ? sel.value : emp.store);
-      toast(`${emp.name} marcó entrada`, 'success');
+      await clockIn(empId, emp.dosTiendas && sel ? sel.value : emp.store, cuando, SESSION.name);
+      toast(cuando ? `${emp.name}: entrada marcada a las ${formatTime(cuando)}` : `${emp.name} marcó entrada`, 'success');
     }
     closeModal('clockModal');
     render();

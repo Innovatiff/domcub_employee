@@ -348,7 +348,8 @@ async function render() {
       return dayCIs.map(ci => `<tr>
         <td>${formatDateShort(ci.date)}${tag(ci)}</td>
         <td>${DAY_NAMES[d2.getDay()]}</td>
-        <td>${formatTime(ci.clockIn)}</td>
+        <td>${formatTime(ci.clockIn)}${ci.horaPuesta
+          ? ` <span class="badge badge-gray" title="Hora de entrada puesta por ${escapeHtml(ci.marcadoPor || 'la gerencia')}">manual</span>` : ''}</td>
         <td>${ci.clockOut ? formatTime(ci.clockOut)
               : (ci.date < todayStr() ? '<span class="badge badge-yellow">Sin cerrar</span>'
                                       : '<span class="badge badge-green">En curso</span>')}</td>
