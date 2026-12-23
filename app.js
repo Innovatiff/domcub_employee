@@ -289,7 +289,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // La versión que se ve abajo a la izquierda. Sube el número con cada entrega:
 // así se sabe de un vistazo si el navegador ya cargó lo último.
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.8';
 function pintarVersion() {
   const pie = document.querySelector('.sidebar-footer');
   if (!pie || document.getElementById('appVersion')) return;
@@ -807,10 +807,21 @@ async function getClockInsRange(start, end) {
     .where('date','>=',start).where('date','<=',end).get();
   return snap.docs.map(d => ({ id:d.id, ...d.data() }));
 }
-async function clockIn(employeeId, store) {
-  const now = firebase.firestore.Timestamp.now();
-  const ref = await db.collection('ClockIns').add({
-    employeeId, store, clockIn:now, clockOut:null, date:todayStr(), hours:null });
+/**
+ * Abre un turno. Sin `cuando`, entra ahora. Con `cuando` (una fecha de hoy,
+ * ya pasada) la gerencia pone la hora a la que la persona llegó de verdad
+ * cuando olvidó marcar: el turno queda abierto y ella misma marca la salida
+ * en el reloj. Se guarda quién puso la hora, para que se vea en Horas.
+ */
+async function clockIn(employeeId, store, cuando, por) {
+  const d = cuando instanceof Date && !isNaN(cuando) ? cuando : null;
+  const datos = {
+    employeeId, store,
+    clockIn: d ? firebase.firestore.Timestamp.fromDate(d) : firebase.firestore.Timestamp.now(),
+    clockOut: null, date: d ? toDateStr(d) : todayStr(), hours: null
+  };
+  if (d) { datos.horaPuesta = true; datos.marcadoPor = por || null; }
+  const ref = await db.collection('ClockIns').add(datos);
   return ref.id;
 }
 async function clockOut(clockInId) {
